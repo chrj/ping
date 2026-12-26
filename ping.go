@@ -41,6 +41,11 @@ type Reply struct {
 	Err error
 }
 
+// Send starts to send echo requests and returns a channel with the replies.
+// It closes the channel after the last reply, or when ctx is done.
+//
+// Cancel ctx to stop reading before the channel closes. Otherwise the goroutine
+// that receives the replies blocks and keeps its socket open.
 func (r *Request) Send(ctx context.Context) (<-chan Reply, error) {
 	var c *icmp.PacketConn
 	var err error
@@ -170,12 +175,25 @@ func (r *Request) Send(ctx context.Context) (<-chan Reply, error) {
 				}
 			}
 
-			rc <- reply
+			if !deliver(ctx, rc, reply) {
+				return
+			}
 			received++
 		}
 	}()
 
 	return rc, nil
+}
+
+// deliver sends reply to rc. It returns false if ctx ends before the caller of
+// Send reads the reply.
+func deliver(ctx context.Context, rc chan<- Reply, reply Reply) bool {
+	select {
+	case rc <- reply:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // receiveOne reads a single ICMP reply from the connection.
