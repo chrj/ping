@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/net/icmp"
@@ -299,6 +300,38 @@ func TestContextCancellation(t *testing.T) {
 			t.Fatal("channel not closed after context cancellation")
 		}
 	}
+}
+
+func TestDeliver(t *testing.T) {
+	t.Run("reader takes the reply", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			rc := make(chan Reply)
+			go func() { deliver(t.Context(), rc, Reply{Seq: 7}) }()
+			if got := <-rc; got.Seq != 7 {
+				t.Errorf("Seq = %d, want 7", got.Seq)
+			}
+		})
+	})
+
+	t.Run("cancel releases a reply that nobody reads", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			result := make(chan bool, 1)
+			go func() { result <- deliver(ctx, make(chan Reply), Reply{}) }()
+
+			synctest.Wait()
+			select {
+			case <-result:
+				t.Fatal("deliver returned before the cancel")
+			default:
+			}
+
+			cancel()
+			if <-result {
+				t.Error("deliver = true, want false after the cancel")
+			}
+		})
+	})
 }
 
 func TestRequestFields(t *testing.T) {
